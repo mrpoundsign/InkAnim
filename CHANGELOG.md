@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.7.2] - 2026-12-24
+
+### Changed
+- **Upgraded SVG Rasterization Engine (`oksvg` & `rasterx`)**: Upgraded `github.com/srwiley/oksvg` (`be6e8873101c` → `de4b483dcb48`) and `github.com/srwiley/rasterx` (`2ab79fcdd4ef` → `78f2104be592`) for faster bounding-box rasterization in `ScannerGV`, native anisotropic stroke transforms, repeated/compact arc parsing, SVG-spec stroke defaults (`stroke-linejoin="miter"`, `stroke-width=1`, `stroke-miterlimit=4`), and inline `<stop style="...">` support, removing redundant `pkg/inksvg` workarounds ([#154](https://github.com/mrpoundsign/InkAnim/issues/154)).
+
+### Fixed
+- **Anisotropic Stroke & Drop Shadow Width Scaling**: Prevented double-scaling of stroke widths on anisotropic transformed paths (including `<filter>` drop shadows) when rendering at non-1× viewBox scales ([#154](https://github.com/mrpoundsign/InkAnim/issues/154)).
+
 ## [0.7.1] - 2026-11-24
 
 ### Added
