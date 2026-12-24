@@ -1765,9 +1765,6 @@ func InterpolateGradientColor(grad SVGGradient, t float64) (string, float64) {
 
 func parseColorRGB(colorStr string) (uint8, uint8, uint8) {
 	colorStr = strings.TrimSpace(colorStr)
-	if r, g, b, err := oksvg.ParseSVGColorNum(colorStr); err == nil {
-		return r, g, b
-	}
 	if c, err := oksvg.ParseSVGColor(colorStr); err == nil && c != nil {
 		r, g, b, _ := c.RGBA()
 		return uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)

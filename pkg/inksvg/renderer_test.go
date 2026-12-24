@@ -193,4 +193,130 @@ func TestFastByteGuards(t *testing.T) {
 	}
 }
 
+func TestRenderAnisotropicStrokeNoDoubleScaling(t *testing.T) {
+	rawSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+		<rect x="25" y="50" width="50" height="100" fill="none" stroke="#000000" stroke-width="10" transform="scale(2, 1)"/>
+	</svg>`)
+
+	preprocessed, err := PreprocessSVG(rawSVG)
+	if err != nil {
+		t.Fatalf("PreprocessSVG failed: %v", err)
+	}
+
+	variants := []struct {
+		name string
+		data []byte
+	}{
+		{"raw", rawSVG},
+		{"preprocessed", preprocessed},
+	}
+
+	for _, v := range variants {
+		t.Run(v.name, func(t *testing.T) {
+			img200, err := RenderSVGToRGBA(v.data, 200, 200)
+			if err != nil {
+				t.Fatalf("RenderSVGToRGBA 200x200 failed: %v", err)
+			}
+			var left200, top200 int
+			for x := range 100 {
+				if _, _, _, a := img200.At(x, 100).RGBA(); a > 1000 {
+					left200++
+				}
+			}
+			for y := range 100 {
+				if _, _, _, a := img200.At(100, y).RGBA(); a > 1000 {
+					top200++
+				}
+			}
+			t.Logf("200x200 (%s): left=%d px, top=%d px", v.name, left200, top200)
+			if left200 < 18 || left200 > 22 {
+				t.Errorf("expected left vertical stroke 18..22 px at 200x200, got %d", left200)
+			}
+			if top200 < 8 || top200 > 12 {
+				t.Errorf("expected top horizontal stroke 8..12 px at 200x200, got %d", top200)
+			}
+
+			img400, err := RenderSVGToRGBA(v.data, 400, 400)
+			if err != nil {
+				t.Fatalf("RenderSVGToRGBA 400x400 failed: %v", err)
+			}
+			var left400, top400 int
+			for x := range 200 {
+				if _, _, _, a := img400.At(x, 200).RGBA(); a > 1000 {
+					left400++
+				}
+			}
+			for y := range 200 {
+				if _, _, _, a := img400.At(200, y).RGBA(); a > 1000 {
+					top400++
+				}
+			}
+			t.Logf("400x400 (%s): left=%d px, top=%d px", v.name, left400, top400)
+			if left400 < 38 || left400 > 42 {
+				t.Errorf("expected left vertical stroke 38..42 px at 400x400, got %d", left400)
+			}
+			if top400 < 18 || top400 > 22 {
+				t.Errorf("expected top horizontal stroke 18..22 px at 400x400, got %d", top400)
+			}
+		})
+	}
+}
+
+func TestRenderPreserveAspectRatioNoneStrokeNoDoubleScaling(t *testing.T) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+		<rect x="25" y="25" width="50" height="50" fill="none" stroke="#000000" stroke-width="10"/>
+	</svg>`
+
+	img, err := RenderSVGToRGBA([]byte(svg), 200, 100)
+	if err != nil {
+		t.Fatalf("RenderSVGToRGBA failed: %v", err)
+	}
+
+	var leftVert, topHoriz int
+	for x := range 100 {
+		if _, _, _, a := img.At(x, 50).RGBA(); a > 1000 {
+			leftVert++
+		}
+	}
+	for y := range 50 {
+		if _, _, _, a := img.At(100, y).RGBA(); a > 1000 {
+			topHoriz++
+		}
+	}
+	t.Logf("preserveAspectRatio=none (200x100): left=%d px, top=%d px", leftVert, topHoriz)
+	if leftVert < 18 || leftVert > 22 {
+		t.Errorf("expected left vertical edge 18..22 px, got %d", leftVert)
+	}
+	if topHoriz < 8 || topHoriz > 12 {
+		t.Errorf("expected top horizontal edge 8..12 px, got %d", topHoriz)
+	}
+}
+
+func TestRenderIsotropicGroupTransformAndZoomStrokeScaling(t *testing.T) {
+	rawSVG := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+		<g transform="scale(2)"><path d="M 5,25 L 45,25" fill="none" stroke="#000000" stroke-width="5"/></g>
+	</svg>`
+
+	preprocessed, err := PreprocessSVG([]byte(rawSVG))
+	if err != nil {
+		t.Fatalf("PreprocessSVG failed: %v", err)
+	}
+
+	img, err := RenderSVGToRGBA(preprocessed, 200, 200)
+	if err != nil {
+		t.Fatalf("RenderSVGToRGBA failed: %v", err)
+	}
+
+	var thickness int
+	for y := range 200 {
+		if _, _, _, a := img.At(100, y).RGBA(); a > 1000 {
+			thickness++
+		}
+	}
+	t.Logf("isotropic scale(2) at 2x zoom: thickness=%d px", thickness)
+	if thickness < 18 || thickness > 22 {
+		t.Errorf("expected stroke thickness 18..22 px (5*2*2), got %d", thickness)
+	}
+}
+
 
