@@ -8,8 +8,8 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/mrpoundsign/appinstaller v0.0.1
 	github.com/ncruces/zenity v0.10.15
-	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c
-	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
+	github.com/srwiley/oksvg v0.1.1-0.20261217205315-de4b483dcb48
+	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 	golang.org/x/image v0.46.0
 	golang.org/x/sys v0.48.0
 )
@@ -50,7 +50,7 @@ require (
 	github.com/yuin/goldmark v1.8.6 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/net v0.59.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )
 
 tool github.com/tc-hib/go-winres

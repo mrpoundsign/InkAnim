@@ -57,3 +57,45 @@ func BenchmarkCompositeOver(b *testing.B) {
 		compositeOver(dst, src, 10, 10)
 	}
 }
+
+func TestRenderAnisotropicStrokeDropShadowNoDoubleScaling(t *testing.T) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+		<defs>
+			<filter id="ds">
+				<feGaussianBlur in="SourceAlpha" stdDeviation="0.01"/>
+				<feOffset dx="0" dy="60"/>
+				<feFlood flood-color="#00ff00" flood-opacity="1"/>
+			</filter>
+		</defs>
+		<path d="M 20,40 L 80,40" fill="none" stroke="#ff0000" stroke-width="10" transform="scale(2, 1)" filter="url(#ds)"/>
+	</svg>`
+
+	img, err := RenderSVGToRGBA([]byte(svg), 400, 400)
+	if err != nil {
+		t.Fatalf("RenderSVGToRGBA failed: %v", err)
+	}
+
+	var redCount int
+	for y := 40; y <= 120; y++ {
+		r, g, _, a := img.At(200, y).RGBA()
+		if r>>8 > 200 && g>>8 < 50 && a>>8 > 100 {
+			redCount++
+		}
+	}
+
+	var greenCount int
+	for y := 150; y <= 250; y++ {
+		r, g, _, a := img.At(200, y).RGBA()
+		if g>>8 > 200 && r>>8 < 50 && a>>8 > 100 {
+			greenCount++
+		}
+	}
+
+	t.Logf("anisotropic drop shadow at 2x zoom: red=%d px, green shadow=%d px", redCount, greenCount)
+	if redCount < 18 || redCount > 22 {
+		t.Errorf("expected red stroke 18..22 px, got %d", redCount)
+	}
+	if greenCount < 18 || greenCount > 22 {
+		t.Errorf("expected green shadow stroke 18..22 px, got %d", greenCount)
+	}
+}

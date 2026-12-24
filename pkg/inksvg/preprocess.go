@@ -231,11 +231,6 @@ func PreprocessSVG(data []byte) ([]byte, error) {
 				continue
 			}
 
-			// Normalize gradient stop style attributes to XML attributes (Issue #55)
-			if name == "stop" {
-				elem.Attr = normalizeStopAttrs(elem.Attr)
-			}
-
 			// Stage 1: Convert SVG <text> elements into <path> vectors (Issue #21)
 			if name == "text" {
 				if err := ProcessTextElementToPaths(elem, decoder, encoder, &transformStack); err != nil {
@@ -328,27 +323,6 @@ func PreprocessSVG(data []byte) ([]byte, error) {
 					}
 				}
 
-				if curStyle.stroke != "" && curStyle.stroke != "none" {
-					if curStyle.strokeLineJoin == "" {
-						curStyle.strokeLineJoin = "miter"
-					}
-					var gHasJoin bool
-					for _, a := range elem.Attr {
-						if a.Name.Local == "stroke-linejoin" {
-							gHasJoin = true
-						}
-						if a.Name.Local == "style" && extractCSSProp(a.Value, "stroke-linejoin") != "" {
-							gHasJoin = true
-						}
-					}
-					if !gHasJoin {
-						elem.Attr = append(elem.Attr, xml.Attr{
-							Name:  xml.Name{Local: "stroke-linejoin"},
-							Value: curStyle.strokeLineJoin,
-						})
-					}
-				}
-
 				transformStack = append(transformStack, curMatrix)
 				fillRuleStack = append(fillRuleStack, curRule)
 				styleStack = append(styleStack, curStyle)
@@ -374,11 +348,6 @@ func PreprocessSVG(data []byte) ([]byte, error) {
 						filletedD := ApplyFilletChamferToPath(originalD, eff)
 						elem.Attr[dAttrIdx].Value = filletedD
 					}
-				}
-
-				// Desugar implicit repeated arc commands in path d data (Issue #57)
-				if dAttrIdx >= 0 {
-					elem.Attr[dAttrIdx].Value = DesugarPathArcs(elem.Attr[dAttrIdx].Value)
 				}
 
 				// Normalize evenodd fill-rules to NonZero winding (Issue #62)
@@ -540,10 +509,6 @@ func PreprocessSVG(data []byte) ([]byte, error) {
 					}
 				}
 
-				if effStroke != "" && effStroke != "none" && effLineJoin == "" {
-					effLineJoin = "miter"
-				}
-
 				// For shapes inside transformed groups or with direct element transforms, oksvg
 				// applies the CTM to path coordinates but ignores the transform when rasterizing stroke-width.
 				// Scale stroke-width by the combined ancestor and element scale factor for isotropic transforms.
@@ -571,22 +536,6 @@ func PreprocessSVG(data []byte) ([]byte, error) {
 								setOrAppendAttr(&elem, "stroke-width", effStrokeWidth)
 							}
 						}
-					}
-				}
-
-				// Default stroke-linejoin="miter" on stroked shapes (Issue #64).
-				// Upstream oksvg defaults omitted stroke-linejoin to rasterx.Bevel (4) instead of
-				// rasterx.Miter (2), causing 45° beveled corners instead of standard SVG 90° miter joins.
-				if effStroke != "" && effStroke != "none" && effLineJoin != "" {
-					if styleAttrIdx >= 0 {
-						if extractCSSProp(elem.Attr[styleAttrIdx].Value, "stroke-linejoin") == "" && !hasAttr(elem.Attr, "stroke-linejoin") {
-							elem.Attr[styleAttrIdx].Value = setStyleProp(elem.Attr[styleAttrIdx].Value, "stroke-linejoin", effLineJoin)
-						}
-					} else if !hasAttr(elem.Attr, "stroke-linejoin") {
-						elem.Attr = append(elem.Attr, xml.Attr{
-							Name:  xml.Name{Local: "stroke-linejoin"},
-							Value: effLineJoin,
-						})
 					}
 				}
 
@@ -778,9 +727,7 @@ func extractDocumentMetadata(data []byte) DocumentMetadata {
 			if curGrad != nil {
 				if name == "stop" {
 					curStopDepth++
-					normalized := tok.Copy()
-					normalized.Attr = normalizeStopAttrs(normalized.Attr)
-					curGrad.Stops = append(curGrad.Stops, normalized)
+					curGrad.Stops = append(curGrad.Stops, tok.Copy())
 				} else if curStopDepth > 0 {
 					curGrad.Stops = append(curGrad.Stops, tok.Copy())
 				}
@@ -1226,15 +1173,6 @@ func desugarPaintOrderEffective(elem *xml.StartElement, styleAttrIdx int, effStr
 	return strokeElem, fillElem
 }
 
-func hasAttr(attrs []xml.Attr, name string) bool {
-	for _, a := range attrs {
-		if a.Name.Local == name {
-			return true
-		}
-	}
-	return false
-}
-
 func setOrAppendAttr(elem *xml.StartElement, name, val string) {
 	for i := range elem.Attr {
 		if elem.Attr[i].Name.Local == name {
@@ -1482,55 +1420,6 @@ func setStyleProp(style, prop, val string) string {
 	return cleaned + ";" + prop + ":" + val
 }
 
-// normalizeStopAttrs extracts stop-color and stop-opacity from style="..." on <stop> elements
-// and ensures they are set as explicit XML attributes for oksvg compatibility (Issue #55).
-func normalizeStopAttrs(attrs []xml.Attr) []xml.Attr {
-	var hasStopColor, hasStopOpacity bool
-	var styleVal string
-	for _, a := range attrs {
-		switch a.Name.Local {
-		case "stop-color":
-			hasStopColor = true
-		case "stop-opacity":
-			hasStopOpacity = true
-		case "style":
-			styleVal = a.Value
-		}
-	}
-
-	if styleVal == "" || (hasStopColor && hasStopOpacity) {
-		return attrs
-	}
-
-	var extractedColor, extractedOpacity string
-	for part := range strings.SplitSeq(styleVal, ";") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		kv := strings.SplitN(part, ":", 2)
-		if len(kv) != 2 {
-			continue
-		}
-		k := strings.TrimSpace(kv[0])
-		v := strings.TrimSpace(kv[1])
-		if k == "stop-color" && !hasStopColor {
-			extractedColor = v
-		} else if k == "stop-opacity" && !hasStopOpacity {
-			extractedOpacity = v
-		}
-	}
-
-	result := attrs
-	if extractedColor != "" {
-		result = append(result, xml.Attr{Name: xml.Name{Local: "stop-color"}, Value: extractedColor})
-	}
-	if extractedOpacity != "" {
-		result = append(result, xml.Attr{Name: xml.Name{Local: "stop-opacity"}, Value: extractedOpacity})
-	}
-	return result
-}
-
 var reURLGrad = regexp.MustCompile(`url\(#([a-zA-Z0-9_\-\.:]+)\)`)
 
 // IsUserSpaceOnUse checks if the gradient has gradientUnits="userSpaceOnUse", inheriting from Href if needed.
@@ -1633,139 +1522,4 @@ func (meta *DocumentMetadata) resolveSpecializedGradients(data []byte) {
 			}
 		}
 	}
-}
-
-func isPathCommand(r rune) bool {
-	switch r {
-	case 'M', 'm', 'L', 'l', 'H', 'h', 'V', 'v',
-		'C', 'c', 'S', 's', 'Q', 'q', 'T', 't',
-		'A', 'a', 'Z', 'z':
-		return true
-	}
-	return false
-}
-
-// tokenizeArcParams extracts individual numeric parameter strings for an arc command body.
-// It properly handles commas, whitespace, signs, multiple decimal points, and concatenated arc flags.
-func tokenizeArcParams(s string) []string {
-	var tokens []string
-	var cur strings.Builder
-
-	flush := func() {
-		if cur.Len() > 0 {
-			tokens = append(tokens, cur.String())
-			cur.Reset()
-		}
-	}
-
-	runes := []rune(s)
-	n := len(runes)
-
-	for i := range n {
-		r := runes[i]
-		if r == ',' || unicode.IsSpace(r) {
-			flush()
-			continue
-		}
-		if r == '-' || r == '+' {
-			prev := ' '
-			if cur.Len() > 0 {
-				prevR := []rune(cur.String())
-				prev = prevR[len(prevR)-1]
-			}
-			if prev != 'e' && prev != 'E' {
-				flush()
-			}
-			cur.WriteRune(r)
-			continue
-		}
-		if r == '.' {
-			if strings.ContainsRune(cur.String(), '.') {
-				flush()
-			}
-			cur.WriteRune(r)
-			continue
-		}
-		// Check if we are expecting an arc flag (param index 3 or 4 within a 7-param group)
-		// and the current token starts with '0' or '1'.
-		paramIdx := len(tokens) % 7
-		if (paramIdx == 3 || paramIdx == 4) && cur.Len() == 1 {
-			c := cur.String()
-			if c == "0" || c == "1" {
-				flush()
-			}
-		}
-
-		cur.WriteRune(r)
-	}
-	flush()
-	return tokens
-}
-
-// DesugarPathArcs converts implicit repeated arc commands in SVG path data into explicit arc commands (Issue #57).
-// For example: "M 0 0 a 1 2 3 4 5 6 7 8 9 10 11 12 13 14 Z" -> "M 0 0 a 1 2 3 4 5 6 7 a 8 9 10 11 12 13 14 Z"
-func DesugarPathArcs(d string) string {
-	type segment struct {
-		cmd  rune
-		body string
-	}
-	var segs []segment
-	lastIdx := -1
-	runes := []rune(d)
-
-	for i, r := range runes {
-		if isPathCommand(r) {
-			if lastIdx != -1 {
-				segs = append(segs, segment{
-					cmd:  runes[lastIdx],
-					body: string(runes[lastIdx+1 : i]),
-				})
-			}
-			lastIdx = i
-		}
-	}
-	if lastIdx != -1 {
-		segs = append(segs, segment{
-			cmd:  runes[lastIdx],
-			body: string(runes[lastIdx+1:]),
-		})
-	}
-
-	hasImplicitArcs := false
-	for _, seg := range segs {
-		if seg.cmd == 'a' || seg.cmd == 'A' {
-			nums := tokenizeArcParams(seg.body)
-			if len(nums) > 7 && len(nums)%7 == 0 {
-				hasImplicitArcs = true
-				break
-			}
-		}
-	}
-	if !hasImplicitArcs {
-		return d
-	}
-
-	var sb strings.Builder
-	for _, seg := range segs {
-		if seg.cmd == 'a' || seg.cmd == 'A' {
-			nums := tokenizeArcParams(seg.body)
-			if len(nums) > 7 && len(nums)%7 == 0 {
-				for i := 0; i < len(nums); i += 7 {
-					if sb.Len() > 0 {
-						sb.WriteByte(' ')
-					}
-					sb.WriteRune(seg.cmd)
-					sb.WriteByte(' ')
-					sb.WriteString(strings.Join(nums[i:i+7], " "))
-				}
-				continue
-			}
-		}
-		if sb.Len() > 0 {
-			sb.WriteByte(' ')
-		}
-		sb.WriteRune(seg.cmd)
-		sb.WriteString(seg.body)
-	}
-	return sb.String()
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/xml"
 	"fmt"
 	"image"
-	"image/color"
 	"io"
 	"log"
 	"math"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/srwiley/oksvg"
 	"github.com/srwiley/rasterx"
-	"golang.org/x/image/math/fixed"
 )
 
 // CustomRasterizer is an optional hook allowing callers (such as custom GPU or platform rasterizers)
@@ -139,9 +137,14 @@ func RenderSVGToRGBA(svgData []byte, targetW, targetH int) (*image.RGBA, error) 
 			}
 		}
 
-		// Scale each path's LineWidth proportionally so strokes scale with image resolution.
+		// Scale each path's LineWidth proportionally for isotropic transforms so strokes scale with image resolution.
+		// For anisotropic transforms, upstream oksvg's DrawTransformed strokes in local space and warps the stroke
+		// outline through icon.Transform.Mult(m), so LineWidth must remain unscaled to avoid double-scaling.
 		for i := range icon.SVGPaths {
-			icon.SVGPaths[i].LineWidth *= scaleFactor
+			total := icon.Transform.Mult(getPathMatrix(&icon.SVGPaths[i]))
+			if !isAnisotropicMatrix(total) {
+				icon.SVGPaths[i].LineWidth *= scaleFactor
+			}
 		}
 	}
 
@@ -177,7 +180,7 @@ func RenderSVGToRGBA(svgData []byte, targetW, targetH int) (*image.RGBA, error) 
 
 	if len(embeddedImages) == 0 && len(clipPaths) == 0 && len(dropShadows) == 0 {
 		for _, p := range icon.SVGPaths {
-			drawPathTransformed(raster, p, icon.Transform, 1.0, scaleFactor)
+			p.DrawTransformed(raster, 1.0, icon.Transform)
 		}
 	} else {
 		clipMasks := make(map[string]*image.RGBA)
@@ -238,7 +241,7 @@ func RenderSVGToRGBA(svgData []byte, targetW, targetH int) (*image.RGBA, error) 
 				}
 			}
 
-			drawPathTransformed(targetRaster, icon.SVGPaths[pathIdx], icon.Transform, 1.0, scaleFactor)
+			icon.SVGPaths[pathIdx].DrawTransformed(targetRaster, 1.0, icon.Transform)
 		}
 
 		if activeClipID != "" && layerImg != nil {
@@ -388,28 +391,9 @@ func applyViewportTransformToUserGradients(svgData []byte, tm rasterx.Matrix2D) 
 	return buf.Bytes()
 }
 
-type transformScanner struct {
-	rasterx.Scanner
-	matrix rasterx.Matrix2D
-}
-
-func (ts *transformScanner) Start(a fixed.Point26_6) {
-	ts.Scanner.Start(ts.matrix.TFixed(a))
-}
-
-func (ts *transformScanner) Line(b fixed.Point26_6) {
-	ts.Scanner.Line(ts.matrix.TFixed(b))
-}
-
-func (ts *transformScanner) SetBounds(w, h int) {
-	// Do not forward SetBounds to the destination scanner.
-	// The destination scanner must retain its true target image dimensions.
-}
-
 var (
-	mAdderOffset     uintptr
-	linerColorOffset uintptr
-	offsetsOnce      sync.Once
+	mAdderOffset uintptr
+	offsetsOnce  sync.Once
 )
 
 func initPathOffsets() {
@@ -421,9 +405,6 @@ func initPathOffsets() {
 		if f, ok := styleTyp.FieldByName("mAdder"); ok {
 			mAdderOffset = f.Offset
 		}
-		if f, ok := styleTyp.FieldByName("linerColor"); ok {
-			linerColorOffset = f.Offset
-		}
 	})
 }
 
@@ -433,82 +414,14 @@ func getPathMatrix(p *oksvg.SvgPath) rasterx.Matrix2D {
 	return ptr.M
 }
 
-func getPathLinerColor(p *oksvg.SvgPath) any {
-	initPathOffsets()
-	ptr := (*any)(unsafe.Add(unsafe.Pointer(p), linerColorOffset))
-	return *ptr
-}
-
-func setPathLinerColor(p *oksvg.SvgPath, c any) {
-	initPathOffsets()
-	ptr := (*any)(unsafe.Add(unsafe.Pointer(p), linerColorOffset))
-	*ptr = c
-}
-
-// drawPathTransformed renders an SvgPath, correctly scaling strokes under anisotropic
-// (non-uniform) 2D affine transformations where horizontal and vertical stroke widths differ.
-func drawPathTransformed(r *rasterx.Dasher, svgp oksvg.SvgPath, t rasterx.Matrix2D, opacity float64, scaleFactor float64) {
-	m := getPathMatrix(&svgp)
-	linerColor := getPathLinerColor(&svgp)
-
-	totalMatrix := t.Mult(m)
-	sx := math.Hypot(totalMatrix.A, totalMatrix.B)
-	sy := math.Hypot(totalMatrix.C, totalMatrix.D)
-	isAnisotropic := (math.Abs(sx-sy) > 0.001 || math.Abs(totalMatrix.A*totalMatrix.C+totalMatrix.B*totalMatrix.D) > 0.001)
-
-	if !isAnisotropic || linerColor == nil || svgp.LineWidth <= 0 {
-		svgp.DrawTransformed(r, opacity, t)
-		return
+func isAnisotropicMatrix(m rasterx.Matrix2D) bool {
+	x2 := m.A*m.A + m.B*m.B
+	y2 := m.C*m.C + m.D*m.D
+	dot := m.A*m.C + m.B*m.D
+	scale := math.Max(x2, y2)
+	if scale == 0 {
+		return false
 	}
-
-	// 1. Draw fill first if present (by clearing linerColor on a copy)
-	fillCopy := svgp
-	setPathLinerColor(&fillCopy, nil)
-	fillCopy.DrawTransformed(r, opacity, t)
-
-	// 2. Draw stroke in local space through transformScanner
-	r.Clear()
-	ts := &transformScanner{
-		Scanner: r.Scanner,
-		matrix:  totalMatrix,
-	}
-	localDasher := rasterx.NewDasher(10000, 10000, ts)
-	lineGap := svgp.LineGap
-	if lineGap == nil {
-		lineGap = rasterx.FlatGap
-	}
-	lineCap := svgp.LineCap
-	if lineCap == nil {
-		lineCap = rasterx.ButtCap
-	}
-	leadLineCap := lineCap
-	if svgp.LeadLineCap != nil {
-		leadLineCap = svgp.LeadLineCap
-	}
-	localLineWidth := svgp.LineWidth
-	if scaleFactor > 0 {
-		localLineWidth = svgp.LineWidth / scaleFactor
-	}
-	localDasher.SetStroke(
-		fixed.Int26_6(localLineWidth*64),
-		fixed.Int26_6(svgp.MiterLimit*64),
-		leadLineCap, lineCap, lineGap, svgp.LineJoin,
-		svgp.Dash, svgp.DashOffset,
-	)
-	svgp.Path.AddTo(localDasher)
-
-	switch lc := linerColor.(type) {
-	case color.Color:
-		r.SetColor(rasterx.ApplyOpacity(lc, svgp.LineOpacity*opacity))
-	case rasterx.Gradient:
-		if lc.Units == rasterx.ObjectBoundingBox {
-			fRect := r.GetPathExtent()
-			mnx, mny := float64(fRect.Min.X)/64, float64(fRect.Min.Y)/64
-			mxx, mxy := float64(fRect.Max.X)/64, float64(fRect.Max.Y)/64
-			lc.Bounds.X, lc.Bounds.Y = mnx, mny
-			lc.Bounds.W, lc.Bounds.H = mxx-mnx, mxy-mny
-		}
-		r.SetColor(lc.GetColorFunction(svgp.LineOpacity * opacity))
-	}
-	r.Draw()
+	const eps = 1e-9
+	return math.Abs(x2-y2) > eps*scale || math.Abs(dot) > eps*scale
 }

@@ -130,74 +130,109 @@ func TestGradientStopInliningAndTransform(t *testing.T) {
 	}
 }
 
-func TestDesugarPathArcs(t *testing.T) {
+func TestRenderRepeatedAndCompactArcs(t *testing.T) {
 	tests := []struct {
-		name     string
-		input    string
-		expected string
+		name string
+		d    string
 	}{
 		{
-			name:     "single arc untouched",
-			input:    "M 10 20 a 5 5 0 0 1 10 10 Z",
-			expected: "M 10 20 a 5 5 0 0 1 10 10 Z",
+			name: "implicit repeated relative arcs",
+			d:    "M 10 50 a 20 20 0 0 1 40 0 20 20 0 0 1 40 0",
 		},
 		{
-			name:     "no arcs fast path",
-			input:    "M 0 0 L 10 10 C 20 20 30 30 40 40 Z",
-			expected: "M 0 0 L 10 10 C 20 20 30 30 40 40 Z",
+			name: "implicit repeated absolute arcs",
+			d:    "M 10 50 A 20 20 0 0 1 50 50 20 20 0 0 1 90 50",
 		},
 		{
-			name:     "implicit repeated relative arcs",
-			input:    "M 10 50 a 20 20 0 0 1 40 0 20 20 0 0 1 40 0 Z",
-			expected: "M 10 50 a 20 20 0 0 1 40 0 a 20 20 0 0 1 40 0 Z",
-		},
-		{
-			name:     "implicit repeated absolute arcs",
-			input:    "M 10 50 A 20 20 0 0 1 50 50 20 20 0 0 1 90 50",
-			expected: "M 10 50 A 20 20 0 0 1 50 50 A 20 20 0 0 1 90 50",
-		},
-		{
-			name:     "concatenated flags in repeated arcs",
-			input:    "M 10 50 a 20 20 0 01 40 0 20 20 0 01 40 0",
-			expected: "M 10 50 a 20 20 0 0 1 40 0 a 20 20 0 0 1 40 0",
+			name: "compact arc flags without spaces",
+			d:    "M 10 50 a 20 20 0 01 40 0 20 20 0 01 40 0",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			actual := DesugarPathArcs(tt.input)
-			// Normalize whitespace runs for comparison
-			normAct := strings.Join(strings.Fields(actual), " ")
-			normExp := strings.Join(strings.Fields(tt.expected), " ")
-			if normAct != normExp {
-				t.Errorf("DesugarPathArcs(%q) =\n  %q\nexpected:\n  %q", tt.input, normAct, normExp)
+			rawSVG := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="` + tt.d + `" fill="none" stroke="#000000" stroke-width="6"/>
+</svg>`
+			preprocessed, err := PreprocessSVG([]byte(rawSVG))
+			if err != nil {
+				t.Fatalf("PreprocessSVG failed: %v", err)
+			}
+			img, err := RenderSVGToRGBA(preprocessed, 100, 100)
+			if err != nil {
+				t.Fatalf("RenderSVGToRGBA failed: %v", err)
+			}
+			// First arc peaks at (30, 30); second arc peaks at (70, 30).
+			if _, _, _, a1 := img.At(30, 30).RGBA(); a1 == 0 {
+				t.Errorf("expected first arc peak (30,30) to be inked for %q", tt.d)
+			}
+			if _, _, _, a2 := img.At(70, 30).RGBA(); a2 == 0 {
+				t.Errorf("expected second arc peak (70,30) to be inked for %q", tt.d)
 			}
 		})
 	}
 }
 
-func TestPreprocess_DefaultStrokeLinejoin(t *testing.T) {
-	rawSVG := `<svg width="100" height="100">
-  <path id="unspecified" d="M 10 10 L 50 10" stroke="red" stroke-width="2" />
-  <rect id="specified-attr" x="0" y="0" width="10" height="10" stroke="blue" stroke-linejoin="round" />
-  <path id="specified-style" d="M 0 0 L 10 10" style="stroke:green;stroke-linejoin:bevel" />
-  <circle id="no-stroke" cx="10" cy="10" r="5" fill="yellow" />
+func TestRenderDefaultStrokeLinejoinMiter(t *testing.T) {
+	svgDefault := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M 20,80 L 20,20 L 80,20" fill="none" stroke="#000000" stroke-width="20"/>
+</svg>`
+	svgBevel := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <path d="M 20,80 L 20,20 L 80,20" fill="none" stroke="#000000" stroke-width="20" stroke-linejoin="bevel"/>
+</svg>`
+
+	prepDefault, err := PreprocessSVG([]byte(svgDefault))
+	if err != nil {
+		t.Fatalf("PreprocessSVG default failed: %v", err)
+	}
+	imgDefault, err := RenderSVGToRGBA(prepDefault, 100, 100)
+	if err != nil {
+		t.Fatalf("RenderSVGToRGBA default failed: %v", err)
+	}
+	if _, _, _, a := imgDefault.At(12, 12).RGBA(); a == 0 {
+		t.Errorf("expected default stroke-linejoin to render miter corner at (12,12), got alpha=0")
+	}
+
+	prepBevel, err := PreprocessSVG([]byte(svgBevel))
+	if err != nil {
+		t.Fatalf("PreprocessSVG bevel failed: %v", err)
+	}
+	imgBevel, err := RenderSVGToRGBA(prepBevel, 100, 100)
+	if err != nil {
+		t.Fatalf("RenderSVGToRGBA bevel failed: %v", err)
+	}
+	if _, _, _, a := imgBevel.At(12, 12).RGBA(); a != 0 {
+		t.Errorf("expected bevel stroke-linejoin to leave (12,12) transparent, got alpha=%d", a)
+	}
+}
+
+func TestRenderGradientStopInlineStyle(t *testing.T) {
+	rawSVG := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#ff0000;stop-opacity:1"/>
+      <stop offset="100%" style="stop-color:#0000ff;stop-opacity:1"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="100" height="100" fill="url(#g)"/>
 </svg>`
 
 	preprocessed, err := PreprocessSVG([]byte(rawSVG))
 	if err != nil {
 		t.Fatalf("PreprocessSVG failed: %v", err)
 	}
+	img, err := RenderSVGToRGBA(preprocessed, 100, 100)
+	if err != nil {
+		t.Fatalf("RenderSVGToRGBA failed: %v", err)
+	}
 
-	res := string(preprocessed)
-	if !strings.Contains(res, `id="unspecified"`) || !strings.Contains(res, `stroke-linejoin="miter"`) {
-		t.Errorf("expected stroke-linejoin=\"miter\" on unspecified stroke shape, got:\n%s", res)
+	lr, _, lb, la := img.At(5, 50).RGBA()
+	if la == 0 || lr>>8 <= 200 || lb>>8 >= 50 {
+		t.Errorf("expected red on left side (5,50), got RGBA=(%d, _, %d, %d)", lr>>8, lb>>8, la>>8)
 	}
-	if !strings.Contains(res, `stroke-linejoin="round"`) {
-		t.Errorf("expected specified stroke-linejoin=\"round\" to be preserved")
-	}
-	if !strings.Contains(res, `stroke-linejoin:bevel`) {
-		t.Errorf("expected specified stroke-linejoin:bevel to be preserved")
+	rr, _, rb, ra := img.At(95, 50).RGBA()
+	if ra == 0 || rb>>8 <= 200 || rr>>8 >= 50 {
+		t.Errorf("expected blue on right side (95,50), got RGBA=(%d, _, %d, %d)", rr>>8, rb>>8, ra>>8)
 	}
 }
 

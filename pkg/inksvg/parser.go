@@ -702,7 +702,7 @@ func ComputeDrawingRect(data []byte) Rect {
 
 	dasher := rasterx.NewDasher(w, h, scanner)
 	for _, p := range icon.SVGPaths {
-		drawPathTransformed(dasher, p, rasterx.Identity, 1.0, 1.0)
+		p.DrawTransformed(dasher, 1.0, rasterx.Identity)
 	}
 
 	if scanner.found && scanner.maxX > scanner.minX && scanner.maxY > scanner.minY {

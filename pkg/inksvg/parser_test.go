@@ -512,7 +512,7 @@ func TestFrameEffectiveDurationAndDocumentHelpers(t *testing.T) {
 		t.Errorf("expected 512x512 fallback from GetPageRect(0), got %+v (ok=%v)", pr, ok)
 	}
 
-	// Test bboxScanner & transformScanner no-op methods
+	// Test bboxScanner no-op methods
 	bs := &bboxScanner{}
 	if ext := bs.GetPathExtent(); ext.Max.X != 0 {
 		t.Errorf("expected zero extent for empty bboxScanner")
@@ -523,9 +523,6 @@ func TestFrameEffectiveDurationAndDocumentHelpers(t *testing.T) {
 	bs.SetWinding(true)
 	bs.Clear()
 	bs.SetClip(image.Rect(0, 0, 10, 10))
-
-	ts := &transformScanner{Scanner: bs}
-	ts.SetBounds(100, 100)
 }
 
 func TestCustomRasterizerAndEmbeddedImageBounds(t *testing.T) {
