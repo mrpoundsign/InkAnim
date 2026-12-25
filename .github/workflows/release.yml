@@ -15,10 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: '1.27'
           cache: true
@@ -60,10 +60,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: '1.27'
           cache: true
@@ -108,20 +108,26 @@ jobs:
           mv "build/bin/InkAnim-Setup.exe" "gui-dist/InkAnim_${TAG}_windows_amd64_setup.exe"
 
       - name: Upload GUI Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gui-dist-linux-windows
           path: gui-dist/
 
   build-gui-macos:
     name: Build Desktop GUI (macOS)
-    runs-on: macos-latest
+    runs-on: macos-15
+    outputs:
+      runner_acquired: ${{ steps.runner.outputs.acquired }}
     steps:
+      - name: Mark runner acquired
+        id: runner
+        run: echo "acquired=true" >> "$GITHUB_OUTPUT"
+
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: '1.27'
           cache: true
@@ -142,23 +148,73 @@ jobs:
           zip -r "gui-dist/InkAnim_${TAG}_darwin_all.zip" InkAnim.app
 
       - name: Upload GUI Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gui-dist-macos
           path: gui-dist/
 
+  build-gui-macos-fallback:
+    name: Build Desktop GUI (macOS Fallback)
+    needs: [build-gui-macos]
+    if: >-
+      !cancelled() &&
+      needs.build-gui-macos.result != 'success' &&
+      needs.build-gui-macos.outputs.runner_acquired != 'true'
+    runs-on: macos-26
+    outputs:
+      runner_acquired: ${{ steps.runner.outputs.acquired }}
+    steps:
+      - name: Mark runner acquired
+        id: runner
+        run: echo "acquired=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27'
+          cache: true
+
+      - name: Install Fyne CLI
+        run: go install fyne.io/tools/cmd/fyne@v1.7.3
+
+      - name: Build macOS GUI
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p gui-dist
+          TAG="${{ github.ref_name }}"
+          if [ -z "$TAG" ] || [[ ! "$TAG" =~ ^v ]]; then
+            TAG="snapshot"
+          fi
+
+          fyne package -os darwin -app-id com.inkanim.studio -name InkAnim -icon "$PWD/assets/icon.png" -src ./cmd/inkanim
+          zip -r "gui-dist/InkAnim_${TAG}_darwin_all.zip" InkAnim.app
+
+      - name: Upload GUI Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: gui-dist-macos-fallback
+          path: gui-dist/
+
   release:
     name: Release Desktop Studio Binaries
-    needs: [test, build-gui-linux-windows, build-gui-macos]
+    needs: [test, build-gui-linux-windows, build-gui-macos, build-gui-macos-fallback]
+    if: >-
+      !cancelled() &&
+      needs.test.result == 'success' &&
+      needs.build-gui-linux-windows.result == 'success' &&
+      (needs.build-gui-macos.result == 'success' || needs.build-gui-macos-fallback.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: '1.27'
           cache: true
@@ -178,7 +234,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download GUI Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: gui-dist-*
           path: gui-dist
